@@ -1,228 +1,44 @@
 # Laravel Encrypted Attributes
-This package adds secure-by-default encrypted attributes, to any Laravel Model,
-on demand.
 
-By default, all serializations (`toArray`, `toJson`) and the default getter for any attribute
-will always choose the encrypted value over the decrypted one. 
+> [!WARNING]
+> **This package is abandoned and will receive no further releases.** Use
+> Laravel's built-in [`encrypted` cast](https://laravel.com/docs/eloquent-mutators#encrypted-casting)
+> together with `$hidden` instead. [MIGRATING.md](MIGRATING.md) explains how to
+> switch and includes a migration that converts your stored data.
 
-To get the decrypted value you have to simply add the `_decrypted` suffix:
-```php
-echo $tenant->access_token_decrypted;
-```
+## Why
 
-# Installation
-```
-composer require mathiasgrimm/laravel-encrypted-attributes ^1.0
-```
+The package set out to keep encrypted attributes encrypted unless you asked
+for the plaintext. Laravel already covers what matters here:
 
-# Background
-I was thinking in a way to improve the existing Eloquent cast `encrypted`
-[Encrypted Casting](https://laravel.com/docs/9.x/eloquent-mutators#encrypted-casting).
+- `'encrypted'` in `casts()` encrypts at rest and handles key rotation through
+  `APP_PREVIOUS_KEYS`.
+- `$hidden` keeps the value out of `toArray()`, `toJson()` and logged models.
 
-Laravel Documentation:
-> The encrypted cast will encrypt a model's attribute value using Laravel's built-in encryption features. In addition, the encrypted:array, encrypted:collection, encrypted:object, AsEncryptedArrayObject, and AsEncryptedCollection casts work like their unencrypted counterparts; however, as you might expect, the underlying value is encrypted when stored in your database.
+The package also has known defects that put plaintext in the database, or
+present it as encrypted:
 
-Laravel's default behavior is to keep it encrypted only in the database, and plain text for the rest.
-I think the default behaviour should be to always keep it encrypted unless you specifically ask for it decrypted.
+- `'0'`, `0`, `''` and `false` are stored unencrypted.
+- `<attribute>_raw` stores whatever it is given, including plaintext.
+- An encrypted attribute whose own name ends in `_raw` is never encrypted.
+- Writing through a JSON path (`payload->token`) stores plaintext.
+- Assigning an encrypted value back to the attribute (`$m->token = $m->token`)
+  encrypts it a second time.
+- Reading an ordinary column whose name ends in `_environment` or `_decrypted`
+  throws.
+- An `APP_ENV` containing a dot makes values written there undecryptable.
+- The environment prefix is not covered by the encryption, so anyone who can
+  edit the column can change it. Do not use it for access decisions.
 
-> For the rest of this reading assume the following:
-> - `local.encrypted-string` is an encrypted string, prepended with the environment
-    >   it was encrypted in.
-> - `plain-text-string` is just an unencrypted plain text string.
+If you use the package, check your data for these cases while migrating. The
+migration in [MIGRATING.md](MIGRATING.md) reports them.
 
-# Laravel Default Behavior
-The examples bellow will all output the encrypted cast attributes in plain text:
+## Existing installs
 
-```php
-logger($tenant, ['tenant' => $tenant]);
-// Will output:
-// [2022-06-23 12:10:32] local.DEBUG: {"access_token_github":"plain-text-string"} {"tenant":{"App\\Models\\Tenant":{"access_token_github":"plain-text-string"}}} 
+`v1.0.0` stays installable, so existing applications keep working. The
+original documentation is at
+[v1.0.0](https://github.com/mathiasgrimm/laravel-encrypted-attributes/tree/v1.0.0).
 
-print_r($tenant->toArray());
-// Will print:
-// Array
-// (
-//     [access_token_github] => plain-text-string
-// )
+## License
 
-echo  $tenant->toJson();
-// Will print: {"access_token_github":"plain-text-string"}
-
-echo $tenant->access_token_github;
-// Will print: plain-text-string
-```
-
-
-# Configuration
-To use the Encrypted attributes all you need to do is to use the trait `HasEncryptedAttributes` and 
-add the attributes you want to be encrypted to the `protected $encrypted = []` model property.
-
-## Examples
-```php
-// app/Models/Tenants.php
-use MathiasGrimm\EncryptedAttributes\HasEncryptedAttributes;
-
-class Tenants extends Model
-{
-    use HasEncryptedAttributes;
-    
-    protected $encrypted = [
-        'access_token_github',
-        'access_token_facebook',
-    ];
-}
-
-// other.php
-$tenant = Tenant::find(1);
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 1 - New Default Getter Behaviour
-// -------------------------------------------------------------------
-echo $tenant->access_token_github;
-// Will print "local.encrypted-string".
-// When using the accessor we always get the raw database value.
-// Therefore, by default it's encrypted.
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 2 - (Same) Default Setter Behaviour
-$tenant->access_token_github = 'plain-text-string';
-// Will encrypt the value to "local.encrypted-string".
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 3 - Getting The Decrypted Value
-// -------------------------------------------------------------------
-echo $tenant->access_token_github_decrypted;
-// Will print "plain-text-string".
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 4 - Setting a Raw Value 
-// -------------------------------------------------------------------
-$tenant->access_token_github_raw = 'local.encrypted-string';
-// Will store the raw value
-
-echo $tenant->access_token_github;
-// Will print "local.encrypted-string".
-
-echo $tenant->access_token_github_decrypted;
-// Will print "plain-text-string".
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 5 - Update
-// -------------------------------------------------------------------
-$tenant->update([
-    'access_token_github' => 'plain-text-string'
-]);
-// Will store/set the value "local.encrypted-string"
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 5.1 - Update With Raw
-// -------------------------------------------------------------------
-$tenant->update([
-    'access_token_github_raw' => 'local.encrypted-string'
-]);
-// Will store/set the value of access_token_github to "local.encrypted-string"
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 6 - Query 
-// -------------------------------------------------------------------
-echo Tenant::where('access_token_github', 'plain-text-string')->count();
-// Will print "0"
-     
-echo Tenant::where('access_token_github', 'local.encrypted-string')->count();
-// Will print "1"
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 7 - toArray()
-// -------------------------------------------------------------------
-print_r($tenant->toArray());
-// Will print:
-// array [
-//     'access_token_github' => 'local.encrypted-string'
-// ]
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 8 - toJson()
-// -------------------------------------------------------------------
-print_r($tenant->toJson());
-// Will print: "{"access_token_github": "local.encrypted-string"}"
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 9 - Collection ->keyBy('access_token_github')
-// -------------------------------------------------------------------
-$tenantsByAccessTokenGithub = collect([$tenant])->keyBy('access_token_github');
-
-// works
-$tenantsByAccessTokenGithub['local.encrypted-string'];
-
-// undefined index
-$tenantsByAccessTokenGithub['plain-text-string'];
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 10 - Collection ->keyBy('access_token_github_decrypted')
-// -------------------------------------------------------------------
-$tenantsByAccessTokenGithub = collect([$tenant])->keyBy('access_token_github_decrypted');
-
-// undefined index
-$tenantsByAccessTokenGithub['local.encrypted-string'];
-
-// works
-$tenantsByAccessTokenGithub['plain-text-string'];
-```
-
-```php
-// -------------------------------------------------------------------
-// Example 11 - Getting Encrypted Attribute Environment
-// -------------------------------------------------------------------
-echo $tenant->access_token_github_environment;
-// Will print: local
-```
-
-## Environment Scope
-When using the encrypted attributes, the environment in which the value was encrypted in is prepended
-to the encrypted string.
-
-Examples:
-```
-local.encrypted-string
-testing.encrypted-string
-staging.encrypted-string
-production.encrypted-string
-other.encrypted-string
-```
-
-By doing that we can add extra checks based on the prefix.
-
-With that we could do things like:
-```php
-// MyApiClient.php
-
-$writeMethods = ['post', 'put', 'patch', 'delete'];
-
-if (in_array($method, $writeMethods) && $this->access_token_github_environment != app()->environment()) {
-    throw Exception("API is currently in read-only mode");
-}   
-```
-
-[Original Idea](https://github.com/mathiasgrimm/blog/blob/master/articles/laravel-encrypted-attributes-idea/)
+MIT.
